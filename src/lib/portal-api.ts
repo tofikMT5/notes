@@ -1,5 +1,5 @@
 import { db, queuePersistDb } from '@/db';
-import { books, documents, orders, sessions, students, tickets } from '@/db/schema';
+import { books, documents, orders, sessions, students, tickets, bookFiles } from '@/db/schema';
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -13,31 +13,115 @@ import {getDemoActivity} from '@/lib/demo-activity';
 import {TERMS_VERSION} from '@/lib/terms';
 type Context={params:Promise<{action:string[]}>};
 const json=(data:unknown,status=200)=>{try{queuePersistDb?.();}catch{}return Response.json(data,{status,headers:{'Cache-Control':'private, no-store'}});};
-async function findBook(id:string, published=true){await ensureCatalog();const [b]=await db.select().from(books).where(eq(books.id,id)).limit(1);requireValue(b&&(!published||b.published),'This book is not available.',404);return b;}
+async function findBook(id:string, published=true){
+  await ensureCatalog();
+  const [b]=await db.select().from(books).where(eq(books.id,id)).limit(1);
+  requireValue(b&&(!published||b.published),'This book is not available.',404);
+  const files=await db.select({
+    id: bookFiles.id,
+    bookId: bookFiles.bookId,
+    title: bookFiles.title,
+    pages: bookFiles.pages,
+    position: bookFiles.position
+  }).from(bookFiles).where(eq(bookFiles.bookId, b.id)).orderBy(asc(bookFiles.position));
+  return { ...b, files };
+}
 function pdfResponse(data:Buffer,name:string,download=false){return new Response(new Uint8Array(data),{headers:{'Content-Type':'application/pdf','Content-Disposition':`${download?'attachment':'inline'}; filename="${name.replace(/[^a-zA-Z0-9_.-]/g,'-')}.pdf"`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});}
 export async function GET(req:Request,ctx:Context){try{const [action,id]=(await ctx.params).action;
   if(action==='me')return json({student:await identity()});
   if(action==='catalog')return json({books:await getCatalog()});
   if(action==='challenge')return json(await challenge(req));
   if(action==='checkout-config')return json({demo:demoMode()});
-  if(action==='preview'){await limit(req,'preview',120);const url=new URL(req.url);const isDownload=url.searchParams.get('download')==='1';const b=await findBook(id);return pdfResponse(await getPdf(b,true),b.id+'-preview',isDownload);}
-  if(action==='library'){const s=await getSession();if(!s)return json({purchases:[]});const rows=await db.select({id:orders.id,book:books,email:orders.email,price:orders.price,status:orders.status,delivery:orders.delivery,createdAt:orders.createdAt}).from(orders).innerJoin(books,eq(orders.bookId,books.id)).where(and(eq(orders.owner,ownerOf(s)),inArray(orders.status,['paid','demo']))).orderBy(desc(orders.createdAt));return json({purchases:rows});}
-  if(action==='download'){const s=await getSession();requireValue(s&&validId(id),'Use the account or browser where you purchased this book.',403);const [o]=await db.select().from(orders).where(and(eq(orders.id,id),eq(orders.owner,ownerOf(s)),inArray(orders.status,['paid','demo'])));requireValue(o,'You do not have access to this book.',403);const b=await findBook(o.bookId,false);return pdfResponse(await getPdf(b,false,o.status==='demo'),b.id,true);}
+  if(action==='preview'){
+    await limit(req,'preview',120);
+    const url=new URL(req.url);
+    const isDownload=url.searchParams.get('download')==='1';
+    const fileId=url.searchParams.get('fileId')||undefined;
+    const b=await findBook(id);
+    const targetFile=b.files?.find((f: any)=>f.id===fileId)||b.files?.[0];
+    const name=targetFile?targetFile.title:b.id;
+    return pdfResponse(await getPdf(b,true,false,fileId),name+'-preview',isDownload);
+  }
+  if(action==='library'){
+    const s=await getSession();
+    if(!s)return json({purchases:[]});
+    const rows=await db.select({id:orders.id,book:books,email:orders.email,price:orders.price,status:orders.status,delivery:orders.delivery,createdAt:orders.createdAt}).from(orders).innerJoin(books,eq(orders.bookId,books.id)).where(and(eq(orders.owner,ownerOf(s)),inArray(orders.status,['paid','demo']))).orderBy(desc(orders.createdAt));
+    const allFiles=await db.select({id:bookFiles.id,bookId:bookFiles.bookId,title:bookFiles.title,pages:bookFiles.pages,position:bookFiles.position}).from(bookFiles).orderBy(asc(bookFiles.position));
+    const fMap:Record<string,typeof allFiles>={};
+    for(const f of allFiles){
+      if(!fMap[f.bookId])fMap[f.bookId]=[];
+      fMap[f.bookId].push(f);
+    }
+    const purchases=rows.map((r: any)=>({ ...r, book:{ ...r.book, files: fMap[r.book.id]||[] } }));
+    return json({purchases});
+  }
+  if(action==='download'){
+    const s=await getSession();
+    requireValue(s&&validId(id),'Use the account or browser where you purchased this book.',403);
+    const [o]=await db.select().from(orders).where(and(eq(orders.id,id),eq(orders.owner,ownerOf(s)),inArray(orders.status,['paid','demo'])));
+    requireValue(o,'You do not have access to this book.',403);
+    const b=await findBook(o.bookId,false);
+    const url=new URL(req.url);
+    const fileId=url.searchParams.get('fileId')||undefined;
+    const targetFile=b.files?.find((f: any)=>f.id===fileId)||b.files?.[0];
+    const name=targetFile?targetFile.title:b.id;
+    return pdfResponse(await getPdf(b,false,o.status==='demo',fileId),name,true);
+  }
   if(action==='tickets'){const s=await getSession();return json({tickets:s?await db.select().from(tickets).where(eq(tickets.owner,ownerOf(s))).orderBy(desc(tickets.createdAt)):[]});}
   if(action==='demo-activity')return json(await getDemoActivity());
   if(action==='admin-session')return json({authenticated:!!await getSession(true),configured:await adminConfigured()});
-  if(action==='admin'){await requireAdmin();await ensureCatalog();const [catalog,crm,inbox]=await Promise.all([db.select().from(books).orderBy(asc(books.position)),db.select({id:orders.id,email:orders.email,phone:orders.phone,title:books.title,price:orders.price,status:orders.status,delivery:orders.delivery,createdAt:orders.createdAt}).from(orders).innerJoin(books,eq(books.id,orders.bookId)).orderBy(desc(orders.createdAt)),db.select().from(tickets).orderBy(desc(tickets.createdAt))]);return json({books:catalog,orders:crm,tickets:inbox,demo:demoMode()});}
+  if(action==='admin'){
+    await requireAdmin();
+    await ensureCatalog();
+    const [catalog,crm,inbox,allFiles]=await Promise.all([
+      db.select().from(books).orderBy(asc(books.position)),
+      db.select({id:orders.id,email:orders.email,phone:orders.phone,title:books.title,price:orders.price,status:orders.status,delivery:orders.delivery,createdAt:orders.createdAt}).from(orders).innerJoin(books,eq(books.id,orders.bookId)).orderBy(desc(orders.createdAt)),
+      db.select().from(tickets).orderBy(desc(tickets.createdAt)),
+      db.select({id:bookFiles.id,bookId:bookFiles.bookId,title:bookFiles.title,pages:bookFiles.pages,position:bookFiles.position}).from(bookFiles).orderBy(asc(bookFiles.position))
+    ]);
+    const fMap:Record<string,typeof allFiles>={};
+    for(const f of allFiles){
+      if(!fMap[f.bookId])fMap[f.bookId]=[];
+      fMap[f.bookId].push(f);
+    }
+    const booksWithFiles=catalog.map((b: any)=>({ ...b, files: fMap[b.id]||[] }));
+    return json({books:booksWithFiles,orders:crm,tickets:inbox,demo:demoMode()});
+  }
   throw new ApiError('Page not found.',404);
 }catch(e){return apiError(e);}}
 async function saveBook(req:Request){
-  await requireAdmin();requireValue(Number(req.headers.get('content-length')||0)<15*1024*1024,'Upload a file under 15 MB.',413);
+  await requireAdmin();
+  requireValue(Number(req.headers.get('content-length')||0)<50*1024*1024,'Upload file size must be under 50 MB.',413);
   const f=await req.formData(),id=clean(f.get('id'),100),existing=id?await findBook(id,false):null;
   const title=clean(f.get('title'),100),subject=clean(f.get('subject'),40),grade=Number(f.get('grade')),price=Number(f.get('price')),board=clean(f.get('board'),24),description=clean(f.get('description'),800);
   const chapters=clean(f.get('chapters'),3000).split('\n').map(x=>x.trim().slice(0,100)).filter(Boolean).slice(0,40);
   requireValue(title.length>=3&&subject&&board&&description&&chapters.length,'Add a title, subject, board, description and at least one chapter.');requireValue(Number.isInteger(grade)&&grade>=1&&grade<=12,'Choose a class from 1 to 12.');requireValue(Number.isInteger(price)&&price>=1&&price<=50000,'Enter a price from ₹1 to ₹50,000.');
-  const file=f.get('pdf');let document:Awaited<ReturnType<typeof splitUploadedPdf>>|null=null;
-  if(file instanceof File&&file.size>0){try{document=await splitUploadedPdf(file);}catch(e){if(e instanceof ApiError)throw e;throw new ApiError('This PDF could not be read. Use an unencrypted PDF.');}}
-  requireValue(existing||document,'Upload a PDF for the new book.');
+  
+  const uploadedFiles = f.getAll('pdf').filter((x): x is File => x instanceof File && x.size > 0);
+  const parsedDocs: { id: string; title: string; full: string; preview: string; pages: number }[] = [];
+  for (const file of uploadedFiles) {
+    try {
+      const doc = await splitUploadedPdf(file);
+      const cleanName = file.name.replace(/\.[^/.]+$/, '').trim() || title;
+      parsedDocs.push({
+        id: 'file-' + randomUUID(),
+        title: cleanName,
+        full: doc.full,
+        preview: doc.preview,
+        pages: doc.pages,
+      });
+    } catch(e) {
+      if (e instanceof ApiError) throw e;
+      throw new ApiError(`PDF "${file.name}" could not be read. Use an unencrypted PDF.`);
+    }
+  }
+
+  const keepFileIdsRaw = f.get('keepFileIds');
+  const keepFileIds = typeof keepFileIdsRaw === 'string' ? keepFileIdsRaw.split(',').map(s=>s.trim()).filter(Boolean) : (existing?.files?.map((f: any)=>f.id) || []);
+  const existingFilesKept = existing?.files?.filter((f: any) => keepFileIds.includes(f.id)) || [];
+  const totalFilesCount = existingFilesKept.length + parsedDocs.length;
+  requireValue(existing || totalFilesCount > 0, 'Upload at least one PDF for the book.');
+
   let cover=clean(f.get('cover'));
   const coverFile=f.get('coverFile');
   if(coverFile instanceof File&&coverFile.size>0){
@@ -53,8 +137,42 @@ async function saveBook(req:Request){
     cover=`/art/uploads/${filename}`;
   }
   requireValue(cover.startsWith('/art/')||cover.startsWith('data:image/'),'Choose or upload a valid cover design.');
-  const bookId=existing?.id||'book-'+randomUUID();const data={title,subject,grade,price,board,description,chapters,cover,badge:clean(f.get('badge'),20),pages:document?.pages??(existing?.hasFile?existing.pages:chapters.length+2),hasFile:!!document||!!existing?.hasFile,published:f.get('published')==='true'};
-  await db.transaction(async (tx: any)=>{await tx.insert(books).values({id:bookId,...data}).onConflictDoUpdate({target:books.id,set:data});if(document)await tx.insert(documents).values({bookId,full:document.full,preview:document.preview}).onConflictDoUpdate({target:documents.bookId,set:{full:document.full,preview:document.preview}});});return json({ok:true,id:bookId});
+  const bookId=existing?.id||'book-'+randomUUID();
+  const totalPages = (parsedDocs.reduce((a: number, d: any)=>a+d.pages,0) + existingFilesKept.reduce((a: number, f: any)=>a+f.pages,0)) || (existing?.hasFile?existing.pages:chapters.length+2);
+  const data={
+    title,subject,grade,price,board,description,chapters,cover,
+    badge:clean(f.get('badge'),20),
+    pages:totalPages,
+    hasFile:totalFilesCount > 0 || !!existing?.hasFile,
+    published:f.get('published')==='true'
+  };
+
+  await db.transaction(async (tx: any)=>{
+    await tx.insert(books).values({id:bookId,...data}).onConflictDoUpdate({target:books.id,set:data});
+    if(existing && keepFileIds.length >= 0){
+      const allExistingFiles = existing.files || [];
+      const toDelete = allExistingFiles.filter((f: any) => !keepFileIds.includes(f.id));
+      for (const del of toDelete) {
+        await tx.delete(bookFiles).where(and(eq(bookFiles.bookId, bookId), eq(bookFiles.id, del.id)));
+      }
+    }
+    let pos = existingFilesKept.length;
+    for (const doc of parsedDocs) {
+      await tx.insert(bookFiles).values({
+        id: doc.id,
+        bookId,
+        title: doc.title,
+        full: doc.full,
+        preview: doc.preview,
+        pages: doc.pages,
+        position: pos++
+      });
+    }
+    if(parsedDocs.length > 0){
+      await tx.insert(documents).values({bookId,full:parsedDocs[0].full,preview:parsedDocs[0].preview}).onConflictDoUpdate({target:documents.bookId,set:{full:parsedDocs[0].full,preview:parsedDocs[0].preview}});
+    }
+  });
+  return json({ok:true,id:bookId});
 }
 export async function POST(req:Request,ctx:Context){try{checkOrigin(req);const [action,sub]=(await ctx.params).action;
   if(action==='admin'&&sub==='book')return await saveBook(req);requireValue(Number(req.headers.get('content-length')||0)<32000,'This request is too large.',413);

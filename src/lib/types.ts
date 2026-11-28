@@ -1,6 +1,14 @@
+export type BookFile = {
+  id: string;
+  bookId?: string;
+  title: string;
+  pages: number;
+  position?: number;
+};
 export type Book = {
   id: string; title: string; subject: string; grade: number; board: string; price: number; description: string;
   cover: string; badge: string; chapters: string[]; pages: number; hasFile: boolean; published: boolean; position: number;
+  files?: BookFile[];
 };
 export type Student = { name: string; email: string };
 export type Purchase = { id: string; book: Book; email: string; price: number; status: string; delivery: string; createdAt: string };

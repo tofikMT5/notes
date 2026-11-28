@@ -28,6 +28,16 @@ CREATE TABLE IF NOT EXISTS chapterly_documents (
   full_pdf text NOT NULL,
   preview_pdf text NOT NULL
 );
+CREATE TABLE IF NOT EXISTS chapterly_book_files (
+  id text PRIMARY KEY,
+  book_id text NOT NULL REFERENCES chapterly_books(id),
+  title text NOT NULL,
+  full_pdf text NOT NULL,
+  preview_pdf text NOT NULL,
+  pages integer NOT NULL DEFAULT 8,
+  position integer NOT NULL DEFAULT 0,
+  created_at timestamp NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS chapterly_students (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   name text NOT NULL,

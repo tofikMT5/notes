@@ -1,8 +1,8 @@
 import 'server-only';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { db } from '@/db';
-import { documents } from '@/db/schema';
-import { eq } from 'drizzle-orm';
+import { documents, bookFiles } from '@/db/schema';
+import { and, asc, eq } from 'drizzle-orm';
 import { requireValue } from './security';
 import type { Book } from './types';
 
@@ -56,15 +56,33 @@ export async function demoPdf(book:Book, preview=false) {
     page.drawLine({start:{x:46,y:65},end:{x:548,y:65},thickness:.6,color:rgb(.83,.81,.87)});page.drawText(preview?'FREE PREVIEW  /  CHAPTERLY':'CHAPTERLY  /  DEMONSTRATION EDITION',{x:46,y:46,size:8,font:bold,color:muted});page.drawText(`${i+1} / ${count}`,{x:507,y:46,size:9,font:regular,color:muted});
   }return Buffer.from(await pdf.save());
 }
-export async function getPdf(book:Book,preview=false,demo=false) {
+export async function getPdf(book:Book,preview=false,demo=false,fileId?:string) {
+  if(fileId){
+    const [f]=await db.select({content:preview?bookFiles.preview:bookFiles.full}).from(bookFiles).where(and(eq(bookFiles.bookId,book.id),eq(bookFiles.id,fileId)));
+    if(f?.content)return Buffer.from(f.content,'base64');
+  }
   if(book.hasFile){
+    const [first]=await db.select({content:preview?bookFiles.preview:bookFiles.full}).from(bookFiles).where(eq(bookFiles.bookId,book.id)).orderBy(asc(bookFiles.position)).limit(1);
+    if(first?.content)return Buffer.from(first.content,'base64');
     const [doc]=await db.select({content:preview?documents.preview:documents.full}).from(documents).where(eq(documents.bookId,book.id));
     if(doc?.content)return Buffer.from(doc.content,'base64');
   }
   return demoPdf(book,preview);
 }
+export async function getAllBookPdfs(book:Book):Promise<{id:string;title:string;bytes:Buffer}[]> {
+  const files=await db.select({id:bookFiles.id,title:bookFiles.title,full:bookFiles.full}).from(bookFiles).where(eq(bookFiles.bookId,book.id)).orderBy(asc(bookFiles.position));
+  if(files.length>0){
+    return files.map((f: any)=>({id:f.id,title:f.title,bytes:Buffer.from(f.full,'base64')}));
+  }
+  if(book.hasFile){
+    const [doc]=await db.select({full:documents.full}).from(documents).where(eq(documents.bookId,book.id));
+    if(doc?.full)return [{id:book.id,title:`${book.title}.pdf`,bytes:Buffer.from(doc.full,'base64')}];
+  }
+  const demo=await demoPdf(book,false);
+  return [{id:book.id,title:`${book.title}.pdf`,bytes:demo}];
+}
 export async function splitUploadedPdf(file:File){
-  requireValue(file.size>0&&file.size<=8*1024*1024,'Upload a PDF under 8 MB.');const bytes=Buffer.from(await file.arrayBuffer());requireValue(bytes.subarray(0,5).toString()==='%PDF-','This file is not a PDF.');
+  requireValue(file.size>0&&file.size<=20*1024*1024,'Upload a PDF under 20 MB.');const bytes=Buffer.from(await file.arrayBuffer());requireValue(bytes.subarray(0,5).toString()==='%PDF-','This file is not a PDF.');
   let doc:PDFDocument;try{doc=await PDFDocument.load(bytes);}catch{throw new Error('PDF_PARSE');}
   const pages=doc.getPageCount();requireValue(pages>=4&&pages<=1500,'A book must contain between 4 and 1,500 pages.');
   const excerpt=await PDFDocument.create();for(const p of await excerpt.copyPages(doc,[0,1,2]))excerpt.addPage(p);

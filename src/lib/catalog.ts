@@ -1,8 +1,8 @@
 import 'server-only';
 import { db } from '@/db';
-import { books } from '@/db/schema';
-import { asc, eq } from 'drizzle-orm';
-import type { Book } from './types';
+import { books, bookFiles } from '@/db/schema';
+import { asc, eq, sql } from 'drizzle-orm';
+import type { Book, BookFile } from './types';
 
 const topics: Record<string, string[]> = {
   Physics: ['Electric charges and fields', 'Current electricity', 'Magnetic effects of current', 'Ray optics', 'Wave optics', 'Atoms and nuclei'],
@@ -26,10 +26,44 @@ export const seedBooks: Book[] = entries.map(([id,title,subject,grade,board,badg
 }));
 let seeded: Promise<void> | null = null;
 export function ensureCatalog() {
-  if (!seeded) seeded = db.insert(books).values(seedBooks).onConflictDoNothing().then(()=>{}).catch((e: unknown)=>{ seeded=null; throw e; });
+  if (!seeded) {
+    seeded = (async () => {
+      try {
+        await db.execute(sql`
+          CREATE TABLE IF NOT EXISTS chapterly_book_files (
+            id text PRIMARY KEY,
+            book_id text NOT NULL REFERENCES chapterly_books(id),
+            title text NOT NULL,
+            full_pdf text NOT NULL,
+            preview_pdf text NOT NULL,
+            pages integer NOT NULL DEFAULT 8,
+            position integer NOT NULL DEFAULT 0,
+            created_at timestamp NOT NULL DEFAULT now()
+          );
+        `);
+      } catch {}
+      await db.insert(books).values(seedBooks).onConflictDoNothing();
+    })().catch((e: unknown) => { seeded = null; throw e; });
+  }
   return seeded;
 }
 export async function getCatalog() {
   await ensureCatalog();
-  return db.select().from(books).where(eq(books.published,true)).orderBy(asc(books.position));
+  const bookList = await db.select().from(books).where(eq(books.published,true)).orderBy(asc(books.position));
+  const allFiles = await db.select({
+    id: bookFiles.id,
+    bookId: bookFiles.bookId,
+    title: bookFiles.title,
+    pages: bookFiles.pages,
+    position: bookFiles.position,
+  }).from(bookFiles).orderBy(asc(bookFiles.position));
+  const filesMap: Record<string, BookFile[]> = {};
+  for (const f of allFiles) {
+    if (!filesMap[f.bookId]) filesMap[f.bookId] = [];
+    filesMap[f.bookId].push(f);
+  }
+  return bookList.map((b: any) => ({
+    ...b,
+    files: filesMap[b.id] || []
+  }));
 }

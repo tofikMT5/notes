@@ -11,6 +11,16 @@ export const books = pgTable('chapterly_books', {
 export const documents = pgTable('chapterly_documents', {
   bookId: text('book_id').primaryKey().references(() => books.id), full: text('full_pdf').notNull(), preview: text('preview_pdf').notNull(),
 });
+export const bookFiles = pgTable('chapterly_book_files', {
+  id: text('id').primaryKey(),
+  bookId: text('book_id').notNull().references(() => books.id),
+  title: text('title').notNull(),
+  full: text('full_pdf').notNull(),
+  preview: text('preview_pdf').notNull(),
+  pages: integer('pages').notNull().default(8),
+  position: integer('position').notNull().default(0),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+});
 export const students = pgTable('chapterly_students', {
   id: uuid('id').primaryKey().defaultRandom(), name: text('name').notNull(), email: text('email').notNull().unique(),
   passwordHash: text('password_hash').notNull(), createdAt: timestamp('created_at').notNull().defaultNow(),

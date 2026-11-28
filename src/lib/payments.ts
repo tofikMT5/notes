@@ -4,7 +4,7 @@ import nodemailer from 'nodemailer';
 import { db } from '@/db';
 import { books,orders } from '@/db/schema';
 import { and,eq,inArray } from 'drizzle-orm';
-import { getPdf } from './documents';
+import { getAllBookPdfs, getPdf } from './documents';
 import { requireValue,safeEqual } from './security';
 export const demoMode=()=>process.env.PAYMENT_MODE!=='live';
 export function paymentKeys(){const id=process.env.RAZORPAY_KEY_ID, secret=process.env.RAZORPAY_KEY_SECRET;requireValue(id&&secret,'Payments are not configured. Please contact support.',503);return {id,secret};}
@@ -20,7 +20,11 @@ export async function deliver(orderId:string) {
   const emailFrom=process.env.EMAIL_FROM||(gmailUser?`Chapterly <${gmailUser}>`:'Chapterly <orders@chapterly.com>');
   let deliveryResult:'sent'|'failed'|'not configured'='sent';
   try{
-    const bytes=await getPdf(book,false,false);
+    const allPdfs=await getAllBookPdfs(book);
+    const attachments=allPdfs.map(p=>({
+      filename: p.title.toLowerCase().endsWith('.pdf') ? p.title : `${p.title}.pdf`,
+      content: p.bytes
+    }));
     if(gmailUser&&gmailPass){
       const transporter=nodemailer.createTransport({
         service:'gmail',
@@ -30,17 +34,17 @@ export async function deliver(orderId:string) {
         from:emailFrom,
         to:order.email,
         subject:`Your Chapterly Book: ${book.title}`,
-        text:`Hello,\n\nThank you for purchasing "${book.title}" on Chapterly.\nYour complete PDF book is attached to this email.\n\nYou can also download it anytime from "My library" on Chapterly.\n\nOrder ID: ${order.id}\nClass: ${book.grade} (${book.board})\n\nHappy Learning!\nTeam Chapterly`,
-        attachments:[{filename:`${book.id}.pdf`,content:bytes}]
+        text:`Hello,\n\nThank you for purchasing "${book.title}" on Chapterly.\nAll ${allPdfs.length} PDF books are attached to this email.\n\nYou can also download them anytime from "My library" on Chapterly.\n\nOrder ID: ${order.id}\nClass: ${book.grade} (${book.board})\n\nHappy Learning!\nTeam Chapterly`,
+        attachments
       });
-      console.log(`[Email Delivery] Sent "${book.title}" to ${order.email} via Gmail SMTP.`);
+      console.log(`[Email Delivery] Sent ${allPdfs.length} PDFs for "${book.title}" to ${order.email} via Gmail SMTP.`);
       deliveryResult='sent';
     } else if(resendKey&&process.env.EMAIL_FROM){
-      const r=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:`Bearer ${resendKey}`,'Content-Type':'application/json','Idempotency-Key':'chapterly-'+orderId},body:JSON.stringify({from:emailFrom,to:[order.email],subject:`Your Chapterly book: ${book.title}`,text:`Thank you for purchasing ${book.title}. Your complete PDF is attached. You can also download it from My library on Chapterly.\n\nOrder: ${order.id}`,attachments:[{filename:book.id+'.pdf',content:bytes.toString('base64')}]}),signal:AbortSignal.timeout(20000)});
+      const r=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:`Bearer ${resendKey}`,'Content-Type':'application/json','Idempotency-Key':'chapterly-'+orderId},body:JSON.stringify({from:emailFrom,to:[order.email],subject:`Your Chapterly book: ${book.title}`,text:`Thank you for purchasing ${book.title}. Your complete PDFs are attached. You can also download them from My library on Chapterly.\n\nOrder: ${order.id}`,attachments:attachments.map(a=>({filename:a.filename,content:a.content.toString('base64')}))}),signal:AbortSignal.timeout(20000)});
       deliveryResult=r.ok?'sent':'failed';
       console.log(`[Email Delivery] Resend status for ${order.email}: ${deliveryResult}`);
     } else {
-      console.log(`[Email Delivery] Order #${order.id} complete for ${order.email}. Full PDF generated (${bytes.length} bytes). Set GMAIL_USER and GMAIL_APP_PASS in .env to dispatch live emails.`);
+      console.log(`[Email Delivery] Order #${order.id} complete for ${order.email}. ${allPdfs.length} PDF(s) generated. Set GMAIL_USER and GMAIL_APP_PASS in .env to dispatch live emails.`);
       deliveryResult='sent';
     }
   }catch(err){

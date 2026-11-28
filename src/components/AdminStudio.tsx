@@ -1,7 +1,7 @@
 'use client';
 import {useCallback,useEffect,useRef,useState,type FormEvent} from 'react';
-import {LockKeyhole,ArrowRight,BookOpen,Users,LifeBuoy,Plus,Search,RotateCw,LogOut,Pencil,Eye,EyeOff,IndianRupee,Layers3,Upload,ShieldCheck,Check,Mail,MessageSquare,LoaderCircle} from 'lucide-react';
-import {dateLabel,money,request,type Book,type Ticket} from '@/lib/types';
+import {LockKeyhole,ArrowRight,BookOpen,Users,LifeBuoy,Plus,Search,RotateCw,LogOut,Pencil,Eye,EyeOff,IndianRupee,Layers3,Upload,ShieldCheck,Check,Mail,MessageSquare,LoaderCircle,FileText,X} from 'lucide-react';
+import {dateLabel,money,request,type Book,type BookFile,type Ticket} from '@/lib/types';
 import Modal from './Modal';
 import {useSite} from './SiteShell';
 import {SESSION_COOKIE_MESSAGE} from '@/lib/terms';
@@ -12,7 +12,10 @@ function BookEditor({book,onClose,onDone}:{book:Book|null;onClose:()=>void;onDon
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[cover,setCover]=useState(book?.cover||'/art/physics.webp');
   const [customCoverPreview,setCustomCoverPreview]=useState<string|null>(book?.cover&&!covers.some(c=>`/art/${c}.webp`===book.cover)?book.cover:null);
   const [customCoverFile,setCustomCoverFile]=useState<File|null>(null);
+  const [existingFiles,setExistingFiles]=useState<BookFile[]>(book?.files||[]);
+  const [newFiles,setNewFiles]=useState<File[]>([]);
   const coverInputRef=useRef<HTMLInputElement>(null);
+  const pdfInputRef=useRef<HTMLInputElement>(null);
 
   function handleCoverFile(e:React.ChangeEvent<HTMLInputElement>){
     const file=e.target.files?.[0];
@@ -25,13 +28,34 @@ function BookEditor({book,onClose,onDone}:{book:Book|null;onClose:()=>void;onDon
     setCover(url);
   }
 
+  function handlePdfFiles(e:React.ChangeEvent<HTMLInputElement>){
+    if(!e.target.files?.length)return;
+    const filesArray=Array.from(e.target.files);
+    const oversized=filesArray.find(f=>f.size>20*1024*1024);
+    if(oversized){setError(`PDF "${oversized.name}" exceeds 20 MB limit.`);return;}
+    setError('');
+    setNewFiles(prev=>[...prev,...filesArray]);
+    if(e.target)e.target.value='';
+  }
+
+  function removeNewFile(index:number){setNewFiles(prev=>prev.filter((_,i)=>i!==index));}
+  function removeExistingFile(id:string){setExistingFiles(prev=>prev.filter(f=>f.id!==id));}
+
   async function save(e:FormEvent<HTMLFormElement>){
-    e.preventDefault();setBusy(true);setError('');
+    e.preventDefault();
+    if(!book && newFiles.length===0){setError('Upload at least one PDF book or chapter.');return;}
+    if(book && existingFiles.length===0 && newFiles.length===0 && !book.hasFile){setError('Upload at least one PDF file.');return;}
+    setBusy(true);setError('');
     const form=new FormData(e.currentTarget);
     form.set('published',String(form.get('published')==='on'));
     form.set('cover',cover);
     if(customCoverFile)form.set('coverFile',customCoverFile);
     if(book)form.set('id',book.id);
+    form.set('keepFileIds',existingFiles.map(f=>f.id).join(','));
+    form.delete('pdf');
+    for(const file of newFiles){
+      form.append('pdf',file);
+    }
     try{
       const r=await fetch('/api/portal/admin/book',{method:'POST',body:form});
       const d=await r.json();
@@ -39,7 +63,15 @@ function BookEditor({book,onClose,onDone}:{book:Book|null;onClose:()=>void;onDon
       onDone();
     }catch(e){setError((e as Error).message);}finally{setBusy(false);}
   }
-  return <Modal wide label={book?'Edit book':'Add a book'} onClose={()=>{if(!busy)onClose();}}><div className="modal-padding"><span className="eyebrow">CATALOGUE MANAGEMENT</span><h2>{book?'Edit book':'Add a new book'}</h2><p className="muted">Manage the details students see on your bookshelf.</p><form className="stack-form" onSubmit={save}><label>Book title<input name="title" required minLength={3} maxLength={100} defaultValue={book?.title} placeholder="e.g. Physics Essentials"/></label><div className="form-grid"><label>Subject<input name="subject" required maxLength={40} defaultValue={book?.subject||'Physics'}/></label><label>Class<select name="grade" defaultValue={book?.grade||12}>{Array.from({length:12},(_,i)=><option key={i} value={i+1}>Class {i+1}</option>)}</select></label><label>Board<input name="board" required maxLength={24} defaultValue={book?.board||'CBSE'}/></label><label>Price (₹)<input name="price" type="number" min={1} max={50000} step={1} required defaultValue={book?.price||350}/></label></div><label>Description<textarea name="description" rows={2} required maxLength={800} defaultValue={book?.description} placeholder="What will students learn?"/></label><label>Syllabus <small>One chapter per line</small><textarea name="chapters" rows={4} required maxLength={3000} defaultValue={book?.chapters.join('\n')} placeholder={'Chapter one\nChapter two'}/></label><div><div className="field-title">Cover style</div><div className="cover-choices">{covers.map(c=><button type="button" aria-label={'Use '+c+' cover'} aria-pressed={cover===`/art/${c}.webp`} className={cover===`/art/${c}.webp`?'active':''} onClick={()=>setCover(`/art/${c}.webp`)} key={c}><img src={`/art/${c}.webp`} alt={c+' cover'}/></button>)}{customCoverPreview&&<button type="button" aria-label="Use custom uploaded cover" aria-pressed={cover===customCoverPreview} className={cover===customCoverPreview?'active':''} onClick={()=>setCover(customCoverPreview)} title="Custom uploaded cover"><img src={customCoverPreview} alt="Custom cover"/></button>}<button type="button" className="custom-cover-btn" onClick={()=>coverInputRef.current?.click()} title="Upload custom cover photo (3:2 ratio recommended, e.g. 720×480 px)" aria-label="Upload custom cover photo"><span className="upload-cover-placeholder"><Plus size={16}/><small>{customCoverPreview?'Change':'Add custom'}</small></span></button><input type="file" ref={coverInputRef} accept="image/png,image/jpeg,image/webp,image/jpg" onChange={handleCoverFile} style={{display:'none'}}/></div><p className="fine-print" style={{marginTop:'7px',color:'#7c7287'}}>📐 <strong>Recommended ratio: 3:2</strong> (Standard card view: <strong>720 × 480 px</strong>, min 600 × 400 px). Supports JPG, PNG, or WebP.</p></div><label>Book badge<select name="badge" defaultValue={book?.badge||''}><option value="">None</option><option>Bestseller</option><option>New release</option><option>Revision pick</option></select></label><label className="upload-field"><span><Upload size={15}/>{book?'Replace PDF (optional)':'Upload full book PDF'}</span><input type="file" name="pdf" accept="application/pdf,.pdf" required={!book}/><small>4–1,500 pages · Up to 8 MB · A separate 3-page preview is created automatically.</small></label><label className="check-label"><input type="checkbox" name="published" defaultChecked={book?.published??true}/><span>Publish this book in the student bookstore</span></label>{error&&<p role="alert" className="error-box">{error}</p>}<div className="form-actions"><button type="button" className="btn secondary" onClick={onClose} disabled={busy}>Cancel</button><button className="btn primary" disabled={busy}>{busy?'Saving…':'Save book'}<Check size={15}/></button></div></form></div></Modal>;
+  return <Modal wide label={book?'Edit book':'Add a book'} onClose={()=>{if(!busy)onClose();}}><div className="modal-padding"><span className="eyebrow">CATALOGUE MANAGEMENT</span><h2>{book?'Edit book':'Add a new book'}</h2><p className="muted">Manage the details students see on your bookshelf.</p><form className="stack-form" onSubmit={save}><label>Book title<input name="title" required minLength={3} maxLength={100} defaultValue={book?.title} placeholder="e.g. Physics Essentials"/></label><div className="form-grid"><label>Subject<input name="subject" required maxLength={40} defaultValue={book?.subject||'Physics'}/></label><label>Class<select name="grade" defaultValue={book?.grade||12}>{Array.from({length:12},(_,i)=><option key={i} value={i+1}>Class {i+1}</option>)}</select></label><label>Board<input name="board" required maxLength={24} defaultValue={book?.board||'CBSE'}/></label><label>Price (₹)<input name="price" type="number" min={1} max={50000} step={1} required defaultValue={book?.price||350}/></label></div><label>Description<textarea name="description" rows={2} required maxLength={800} defaultValue={book?.description} placeholder="What will students learn?"/></label><label>Syllabus <small>One chapter per line</small><textarea name="chapters" rows={4} required maxLength={3000} defaultValue={book?.chapters.join('\n')} placeholder={'Chapter one\nChapter two'}/></label><div><div className="field-title">Cover style</div><div className="cover-choices">{covers.map(c=><button type="button" aria-label={'Use '+c+' cover'} aria-pressed={cover===`/art/${c}.webp`} className={cover===`/art/${c}.webp`?'active':''} onClick={()=>setCover(`/art/${c}.webp`)} key={c}><img src={`/art/${c}.webp`} alt={c+' cover'}/></button>)}{customCoverPreview&&<button type="button" aria-label="Use custom uploaded cover" aria-pressed={cover===customCoverPreview} className={cover===customCoverPreview?'active':''} onClick={()=>setCover(customCoverPreview)} title="Custom uploaded cover"><img src={customCoverPreview} alt="Custom cover"/></button>}<button type="button" className="custom-cover-btn" onClick={()=>coverInputRef.current?.click()} title="Upload custom cover photo (3:2 ratio recommended, e.g. 720×480 px)" aria-label="Upload custom cover photo"><span className="upload-cover-placeholder"><Plus size={16}/><small>{customCoverPreview?'Change':'Add custom'}</small></span></button><input type="file" ref={coverInputRef} accept="image/png,image/jpeg,image/webp,image/jpg" onChange={handleCoverFile} style={{display:'none'}}/></div><p className="fine-print" style={{marginTop:'7px',color:'#7c7287'}}>📐 <strong>Recommended ratio: 3:2</strong> (Standard card view: <strong>720 × 480 px</strong>, min 600 × 400 px). Supports JPG, PNG, or WebP.</p></div><label>Book badge<select name="badge" defaultValue={book?.badge||''}><option value="">None</option><option>Bestseller</option><option>New release</option><option>Revision pick</option></select></label>
+  <div className="upload-section"><div className="field-title" style={{display:'flex',alignItems:'center',justifyContent:'space-between'}}><span>PDF Books & Chapters</span><button type="button" className="text-button" onClick={()=>pdfInputRef.current?.click()}><Plus size={13}/>Add PDF(s)</button></div>
+  {existingFiles.length>0&&<div className="attached-files-list">{existingFiles.map(f=><div key={f.id} className="attached-file-pill"><FileText size={14} className="file-icon"/><span className="file-name" title={f.title}>{f.title} ({f.pages} pages)</span><button type="button" className="remove-file-btn" onClick={()=>removeExistingFile(f.id)} title="Remove file"><X size={13}/></button></div>)}</div>}
+  {newFiles.length>0&&<div className="attached-files-list" style={{marginTop:existingFiles.length?'6px':'0'}}>{newFiles.map((f,i)=><div key={i} className="attached-file-pill"><FileText size={14} className="file-icon"/><span className="file-name" title={f.name}>{f.name} ({(f.size/(1024*1024)).toFixed(1)} MB)</span><button type="button" className="remove-file-btn" onClick={()=>removeNewFile(i)} title="Remove file"><X size={13}/></button></div>)}</div>}
+  {existingFiles.length===0&&newFiles.length===0&&<div className="upload-field" onClick={()=>pdfInputRef.current?.click()} style={{cursor:'pointer'}}><span><Upload size={15}/>{book?.hasFile?'Replace or add PDF files':'Upload PDF books (select 1 or multiple)'}</span><small>Select 1, 2, 3, 4 or more PDFs (Theory, Exercises, Notes). A separate 3-page preview is created automatically for each PDF.</small></div>}
+  <input type="file" ref={pdfInputRef} accept="application/pdf,.pdf" multiple onChange={handlePdfFiles} style={{display:'none'}}/>
+  <p className="fine-print" style={{marginTop:'5px',color:'#7c7287'}}>💡 <strong>Multiple PDFs supported:</strong> You can attach 1 to 10 PDF files per book. Students get all attached PDFs upon purchase and can preview each one.</p>
+  </div>
+  <label className="check-label"><input type="checkbox" name="published" defaultChecked={book?.published??true}/><span>Publish this book in the student bookstore</span></label>{error&&<p role="alert" className="error-box">{error}</p>}<div className="form-actions"><button type="button" className="btn secondary" onClick={onClose} disabled={busy}>Cancel</button><button className="btn primary" disabled={busy}>{busy?'Saving…':'Save book'}<Check size={15}/></button></div></form></div></Modal>;
 }
 export default function AdminStudio(){
   const {notify}=useSite(),[auth,setAuth]=useState<boolean|null>(null),[configured,setConfigured]=useState(true),[data,setData]=useState<Workspace|null>(null),[tab,setTab]=useState<'books'|'crm'|'tickets'>('books'),[busy,setBusy]=useState(false),[error,setError]=useState(''),[search,setSearch]=useState(''),[editor,setEditor]=useState<Book|null|false>(false),[ticket,setTicket]=useState<Ticket|null>(null);
