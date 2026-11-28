@@ -1,0 +1,30 @@
+/* Scoped additions for the class/board finder and the clearly labelled demo feed. */
+.book-subject{margin:7px 0 0;color:#8b7c96;font-size:10px;line-height:1.45}
+.book-subject strong{font-weight:600;color:#746080}
+.demo-purchase-activity{display:flex;align-items:center;gap:9px;width:min(100%,420px);min-height:48px;margin-top:12px;padding:7px 10px;border:1px solid #dfd5e9;border-radius:9px;background:#ffffffa6;box-shadow:0 2px 7px #50336904}
+.demo-activity-icon{display:grid;place-items:center;flex-shrink:0;width:29px;height:29px;border:1px solid #d9e8dd;border-radius:8px;background:#edf5ee;color:#4e8662}
+.demo-activity-copy{flex:1;min-width:0}
+.demo-activity-heading{display:flex;align-items:center;flex-wrap:wrap;gap:5px;color:#5d7e66;font-size:8px;font-weight:650;line-height:1.4}
+.demo-activity-dot{width:5px;height:5px;border-radius:50%;background:#56a06f;flex-shrink:0;animation:demo-activity-pulse 2s ease-out infinite}
+.demo-activity-disclaimer{color:#95879f;font-size:7.5px;font-weight:450;border-left:1px solid #e1d9e8;padding-left:6px;margin-left:1px;white-space:nowrap}
+.demo-activity-count{display:inline-flex;align-items:center;gap:3px;padding:2px 5px;border:1px solid #dce8dd;border-radius:4px;background:#edf5ee;color:#5d7e66;font-size:7.5px;font-weight:500;white-space:nowrap;font-variant-numeric:tabular-nums}.demo-activity-count strong{font-size:9px;font-weight:750;line-height:1}
+.demo-activity-age{margin-left:auto;padding-left:4px;color:#a091aa;font-size:8px;font-weight:450;white-space:nowrap;font-variant-numeric:tabular-nums}
+.consent-terms-link{color:var(--purple);font-weight:600;text-decoration:underline;text-underline-offset:2px}
+.demo-activity-message{margin:3px 0 0;font-size:10.5px;line-height:1.5;color:#83728f;overflow-wrap:anywhere}
+.demo-activity-message strong{color:#62506f;font-weight:650}
+@keyframes demo-activity-pulse{0%{box-shadow:0 0 0 0 #56a06f40}75%,100%{box-shadow:0 0 0 4px #56a06f00}}
+@media(max-width:640px){
+  .finder .find-button{grid-column:1/-1}
+  .book-subject{font-size:8px;margin-top:5px}
+  .demo-purchase-activity{width:calc(100vw - 36px);max-width:calc(100vw - 36px);min-height:47px;margin-top:11px;padding:7px 9px;gap:8px}
+  .demo-activity-icon{width:26px;height:26px;border-radius:7px}
+  .demo-activity-icon svg{width:13px;height:13px}
+  .demo-activity-heading{font-size:7.5px}
+  .demo-activity-disclaimer{font-size:7px}
+  .demo-activity-age{font-size:7px}
+  .demo-activity-message{font-size:9.5px}
+  .hero .hero-visual{bottom:108px}
+}
+@media(max-width:380px){
+  .demo-purchase-activity{width:calc(100vw - 28px);max-width:calc(100vw - 28px)}
+}

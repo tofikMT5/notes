@@ -1,0 +1,22 @@
+'use client';
+import {useState,type FormEvent} from 'react';
+import Link from 'next/link';
+import {ArrowRight,BookOpen,Eye,EyeOff,LogOut,ShieldCheck,UserRound,LibraryBig,LoaderCircle} from 'lucide-react';
+import {request,type ChallengeValue} from '@/lib/types';
+import {SESSION_COOKIE_MESSAGE} from '@/lib/terms';
+import Challenge from './Challenge';
+import {useSite} from './SiteShell';
+export default function Account(){
+  const {student,refresh,notify}=useSite(),[mode,setMode]=useState<'login'|'register'>('login'),[show,setShow]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[proof,setProof]=useState<ChallengeValue>({}),[version,setVersion]=useState(0);
+  async function submit(e:FormEvent<HTMLFormElement>){
+    e.preventDefault();const f=new FormData(e.currentTarget);setBusy(true);setError('');
+    try{
+      await request('/api/portal/auth/'+mode,{email:f.get('email'),name:f.get('name'),password:f.get('password'),...proof});
+      let signedIn=await refresh();
+      if(!signedIn){await new Promise(r=>setTimeout(r,350));signedIn=await refresh();}
+      if(!signedIn){if(mode==='register')setMode('login');throw new Error(SESSION_COOKIE_MESSAGE);}
+      notify(mode==='login'?'Welcome back to Chapterly':'Your student account is ready');
+    }catch(e){setError((e as Error).message);setVersion(v=>v+1);}finally{setBusy(false);}
+  }
+  return <div className="container account-page"><div className="account-story"><div className="eyebrow line-label">THE STUDENT SPACE</div><h1>A shelf of<br/><span>your own.</span></h1><p>Your books, your notes, your next big idea.<br/>Keep them together with a Chapterly account.</p><img src="/art/study-hero.webp" alt="Mint and purple books with a yellow pencil"/><div className="story-foot"><ShieldCheck size={15}/>Private library · Anytime access</div></div><div className="account-panel">{student?<><div className="feature-icon"><UserRound/></div><p className="eyebrow">STUDENT PROFILE</p><h2>Hello, {student.name.split(' ')[0]}.</h2><p className="muted">You’re signed in as {student.email}.</p><div className="profile-tile"><LibraryBig size={24}/><div><strong>Your personal library</strong><p>Open your purchased books and saved favourites.</p></div></div><Link href="/library" className="btn primary full">Go to my library <ArrowRight size={16}/></Link><button className="btn secondary full" disabled={busy} onClick={async()=>{setBusy(true);setError('');try{await request('/api/portal/auth/logout',{});await refresh();notify('You have signed out');}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}><LogOut size={15}/>Sign out</button>{error&&<p className="error-box" role="alert">{error}</p>}</>:<><span className="feature-icon small"><BookOpen size={22}/></span><h2>{mode==='login'?'Welcome back.':'Start your next chapter.'}</h2><p className="muted">{mode==='login'?'Sign in to pick up where you left off.':'Create your personal student library.'}</p><div className="auth-tabs"><button className={mode==='login'?'active':''} onClick={()=>{setMode('login');setError('');}}>Sign in</button><button className={mode==='register'?'active':''} onClick={()=>{setMode('register');setError('');}}>Create account</button></div><form className="stack-form" onSubmit={submit}>{mode==='register'&&<label>Your name<input name="name" autoComplete="name" placeholder="Student name" required minLength={2} maxLength={70}/></label>}<label>Email address<input name="email" type="email" autoComplete="email" required placeholder="you@gmail.com" maxLength={254}/></label><label>Password<span className="password-wrap"><input name="password" autoComplete={mode==='login'?'current-password':'new-password'} type={show?'text':'password'} required minLength={8} maxLength={128} placeholder={mode==='login'?'Enter your password':'At least 8 characters'}/><button type="button" aria-label={show?'Hide password':'Show password'} onClick={()=>setShow(v=>!v)}>{show?<EyeOff size={16}/>:<Eye size={16}/>}</button></span></label><Challenge onChange={setProof} version={version}/>{error&&<div className="error-box" role="alert"><span>{error}{error===SESSION_COOKIE_MESSAGE&&<><br/><a className="text-button" href="/account" target="_blank" rel="noopener noreferrer">Open student login in a new tab <ArrowRight size={12}/></a></>}</span></div>}<button className="btn primary full" disabled={busy}>{busy?<LoaderCircle className="spin" size={16}/>:<>{mode==='login'?'Sign in to Chapterly':'Create my account'}<ArrowRight size={16}/></>}</button></form></>}</div></div>;
+}
