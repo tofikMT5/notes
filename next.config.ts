@@ -10,6 +10,8 @@ const config: NextConfig = {
       {key:'Permissions-Policy',value:'camera=(), microphone=(), geolocation=()'},
       {key:'Content-Security-Policy',value:"base-uri 'self'; object-src 'self'; form-action 'self' https://api.razorpay.com"+(process.env.PAYMENT_MODE==='live'?"; frame-ancestors 'self'":"")}, 
     ]},
+    {source:'/',headers:[{key:'Cache-Control',value:'no-cache, no-store, must-revalidate'}]},
+    {source:'/library',headers:[{key:'Cache-Control',value:'no-cache, no-store, must-revalidate'}]},
     {source:'/api/portal/:path*',headers:[{key:'Cache-Control',value:'private, no-store'}]},
   ];},
 };

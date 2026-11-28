@@ -4,6 +4,7 @@ import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { revalidatePath } from 'next/cache';
 import { challenge, checkOrigin, checkPassword, clean, emailOf, endSession, getSession, identity, limit, newSession, ownerOf, passwordHash, requireAdmin, requireValue, validId, verifyChallenge, apiError, ApiError } from '@/lib/security';
 import { ensureCatalog, getCatalog } from '@/lib/catalog';
 import { getPdf, splitUploadedPdf } from '@/lib/documents';
@@ -178,6 +179,7 @@ async function saveBook(req:Request){
       await tx.insert(documents).values({bookId,full:parsedDocs[0].full,preview:parsedDocs[0].preview}).onConflictDoUpdate({target:documents.bookId,set:{full:parsedDocs[0].full,preview:parsedDocs[0].preview}});
     }
   });
+  try{revalidatePath('/','page');revalidatePath('/library','page');}catch{}
   return json({ok:true,id:bookId});
 }
 export async function POST(req:Request,ctx:Context){try{checkOrigin(req);const [action,sub]=(await ctx.params).action;
@@ -210,7 +212,7 @@ export async function POST(req:Request,ctx:Context){try{checkOrigin(req);const [
     if(orderId){requireValue(validId(orderId),'Invalid order reference.');const [owned]=await db.select({id:orders.id}).from(orders).where(and(eq(orders.id,orderId),eq(orders.owner,owner)));requireValue(owned,'That order is not in your library.',403);}const [ticket]=await db.insert(tickets).values({owner,email,subject,message,orderId:orderId||null}).returning();return json({ticket},201);
   }
   if(action==='admin'){await requireAdmin();const id=clean(data.id,120);
-    if(sub==='publish'){requireValue(typeof data.published==='boolean','Choose a publication status.');const [b]=await db.update(books).set({published:data.published}).where(eq(books.id,id)).returning({id:books.id});requireValue(b,'Book not found.',404);return json({ok:true});}
+    if(sub==='publish'){requireValue(typeof data.published==='boolean','Choose a publication status.');const [b]=await db.update(books).set({published:data.published}).where(eq(books.id,id)).returning({id:books.id});requireValue(b,'Book not found.',404);try{revalidatePath('/','page');revalidatePath('/library','page');}catch{}return json({ok:true});}
     if(sub==='resolve'){requireValue(validId(id)&&clean(data.reply,2000).length>=3,'Add a helpful resolution note.');const [t]=await db.update(tickets).set({status:'Resolved',reply:clean(data.reply,2000)}).where(eq(tickets.id,id)).returning({id:tickets.id});requireValue(t,'Ticket not found.',404);return json({ok:true});}
     if(sub==='resend'){requireValue(validId(id),'Invalid order.');return json({delivery:await deliver(id)});}
   }throw new ApiError('Action not found.',404);
