@@ -6,7 +6,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "sync-db": "tsx scripts/sync-snapshot.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.0",

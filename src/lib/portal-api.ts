@@ -137,11 +137,15 @@ async function saveBook(req:Request){
     requireValue(['image/jpeg','image/png','image/webp','image/jpg'].includes(mime),'Upload a JPG, PNG, or WebP cover image.');
     const ext=mime.includes('png')?'png':mime.includes('webp')?'webp':'jpg';
     const uploadsDir=path.join(process.cwd(),'public','art','uploads');
-    if(!fs.existsSync(uploadsDir))fs.mkdirSync(uploadsDir,{recursive:true});
     const filename=`cover-${randomUUID()}.${ext}`;
     const bytes=Buffer.from(await coverFile.arrayBuffer());
-    fs.writeFileSync(path.join(uploadsDir,filename),bytes);
-    cover=`/art/uploads/${filename}`;
+    try {
+      if(!fs.existsSync(uploadsDir))fs.mkdirSync(uploadsDir,{recursive:true});
+      fs.writeFileSync(path.join(uploadsDir,filename),bytes);
+      cover=`/art/uploads/${filename}`;
+    } catch {
+      cover=`data:${mime};base64,${bytes.toString('base64')}`;
+    }
   }
   requireValue(cover.startsWith('/art/')||cover.startsWith('data:image/'),'Choose or upload a valid cover design.');
   const bookId=existing?.id||'book-'+randomUUID();
