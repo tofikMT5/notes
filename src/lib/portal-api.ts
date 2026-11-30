@@ -44,7 +44,12 @@ export async function GET(req:Request,ctx:Context){try{const [action,id]=(await 
       bookId=parts[0];
       if(!fileId)fileId=parts[1];
     }
-    const b=await findBook(bookId);
+    if(id&&id.includes('?fileId=')){
+      const parts=id.split('?fileId=');
+      bookId=parts[0];
+      if(!fileId)fileId=parts[1];
+    }
+    const b=await findBook(bookId, false);
     const targetFile=b.files?.find((f: any)=>f.id===fileId)||b.files?.[0];
     const name=targetFile?targetFile.title:b.id;
     return pdfResponse(await getPdf(b,true,false,fileId),name+'-preview',isDownload);

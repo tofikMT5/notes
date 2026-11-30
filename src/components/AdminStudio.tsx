@@ -74,6 +74,14 @@ function BookEditor({book,onClose,onDone}:{book:Book|null;onClose:()=>void;onDon
       if(!r.ok)throw new Error(d.error);
       if(typeof window!=='undefined'){
         try{
+          const isPub = form.get('published') === 'true';
+          const bookId = book?.id;
+          if (bookId) {
+            const overrides = JSON.parse(localStorage.getItem('chapterly_draft_overrides') || '{}');
+            if (!isPub) overrides[bookId] = false;
+            else delete overrides[bookId];
+            localStorage.setItem('chapterly_draft_overrides', JSON.stringify(overrides));
+          }
           const ch=new BroadcastChannel('chapterly_catalog');
           ch.postMessage({type:'CATALOG_UPDATED'});
           ch.close();
@@ -105,6 +113,16 @@ export default function AdminStudio(){
       notify(success);
       if(typeof window!=='undefined'){
         try{
+          if (path === 'publish' && typeof body === 'object' && body !== null && 'id' in body && 'published' in body) {
+            const b = body as { id: string; published: boolean };
+            const overrides = JSON.parse(localStorage.getItem('chapterly_draft_overrides') || '{}');
+            if (b.published === false) {
+              overrides[b.id] = false;
+            } else {
+              delete overrides[b.id];
+            }
+            localStorage.setItem('chapterly_draft_overrides', JSON.stringify(overrides));
+          }
           const ch=new BroadcastChannel('chapterly_catalog');
           ch.postMessage({type:'CATALOG_UPDATED',path,body});
           ch.close();

@@ -8,8 +8,24 @@ import DemoPurchaseActivity from './DemoPurchaseActivity';
 const BookDialog=dynamic(()=>import('./BookDialog'),{ssr:false});
 type Filters={grade:string;board:string};const empty:Filters={grade:'',board:''};
 
+function getDraftOverrides(): Record<string, boolean> {
+  if (typeof window === 'undefined') return {};
+  try {
+    return JSON.parse(localStorage.getItem('chapterly_draft_overrides') || '{}');
+  } catch {
+    return {};
+  }
+}
+
 export default function Storefront({books: initialBooks}:{books:Book[]}){
-  const [booksList, setBooksList] = useState<Book[]>(() => (initialBooks || []).filter(b => b.published !== false));
+  const [booksList, setBooksList] = useState<Book[]>(() => {
+    const list = (initialBooks || []).filter(b => b.published !== false);
+    if (typeof window !== 'undefined') {
+      const overrides = getDraftOverrides();
+      return list.filter(b => overrides[b.id] !== false);
+    }
+    return list;
+  });
   const [filters,setFilters]=useState<Filters>(empty),[sort,setSort]=useState('featured'),[layout,setLayout]=useState<'grid'|'list'>('grid'),[limit,setLimit]=useState(4),[active,setActive]=useState<Book|null>(null);
 
   useEffect(()=>{
@@ -20,7 +36,12 @@ export default function Storefront({books: initialBooks}:{books:Book[]}){
         if (res.ok) {
           const data = await res.json();
           if (active && Array.isArray(data.books)) {
-            setBooksList(data.books.filter((b: Book) => b.published !== false));
+            const overrides = getDraftOverrides();
+            setBooksList(data.books.filter((b: Book) => {
+              if (overrides[b.id] === false) return false;
+              if (overrides[b.id] === true) return true;
+              return b.published !== false;
+            }));
           }
         }
       } catch {}
@@ -31,8 +52,13 @@ export default function Storefront({books: initialBooks}:{books:Book[]}){
     try {
       channel = new BroadcastChannel('chapterly_catalog');
       channel.onmessage = (e) => {
-        if (e.data?.path === 'publish' && e.data?.body?.id && e.data?.body?.published === false) {
-          setBooksList(prev => prev.filter(b => b.id !== e.data.body.id));
+        if (e.data?.path === 'publish' && e.data?.body?.id) {
+          const { id, published } = e.data.body;
+          if (published === false) {
+            setBooksList(prev => prev.filter(b => b.id !== id));
+          } else {
+            refreshCatalog();
+          }
         } else {
           refreshCatalog();
         }
@@ -40,7 +66,7 @@ export default function Storefront({books: initialBooks}:{books:Book[]}){
     } catch {}
 
     const handleStorage = (e: StorageEvent) => {
-      if (e.key === 'chapterly_catalog_sync') refreshCatalog();
+      if (e.key === 'chapterly_catalog_sync' || e.key === 'chapterly_draft_overrides') refreshCatalog();
     };
     const handleFocus = () => refreshCatalog();
     const handleVisibility = () => {
