@@ -8,6 +8,48 @@ import {SESSION_COOKIE_MESSAGE} from '@/lib/terms';
 type OrderRow={id:string;email:string;phone:string;title:string;price:number;status:string;delivery:string;createdAt:string};
 type Workspace={books:Book[];orders:OrderRow[];tickets:Ticket[];demo:boolean};
 const covers=['physics','mathematics','biology','chemistry'];
+
+async function compressImage(file: File): Promise<File> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onload = () => {
+        const maxWidth = 1200;
+        const maxHeight = 800;
+        let width = img.width;
+        let height = img.height;
+        if (width > maxWidth || height > maxHeight) {
+          const ratio = Math.min(maxWidth / width, maxHeight / height);
+          width = Math.round(width * ratio);
+          height = Math.round(height * ratio);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, width, height);
+          canvas.toBlob((blob) => {
+            if (blob) {
+              const compressed = new File([blob], file.name.replace(/\.[^/.]+$/, '.webp'), { type: 'image/webp' });
+              resolve(compressed);
+              return;
+            }
+            resolve(file);
+          }, 'image/webp', 0.85);
+        } else {
+          resolve(file);
+        }
+      };
+      img.onerror = () => resolve(file);
+      img.src = e.target?.result as string;
+    };
+    reader.onerror = () => resolve(file);
+    reader.readAsDataURL(file);
+  });
+}
+
 function BookEditor({book,onClose,onDone}:{book:Book|null;onClose:()=>void;onDone:()=>void}){
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[cover,setCover]=useState(book?.cover||'/art/physics.webp');
   const [customCoverPreview,setCustomCoverPreview]=useState<string|null>(book?.cover&&!covers.some(c=>`/art/${c}.webp`===book.cover)?book.cover:null);
@@ -17,13 +59,13 @@ function BookEditor({book,onClose,onDone}:{book:Book|null;onClose:()=>void;onDon
   const coverInputRef=useRef<HTMLInputElement>(null);
   const pdfInputRef=useRef<HTMLInputElement>(null);
 
-  function handleCoverFile(e:React.ChangeEvent<HTMLInputElement>){
+  async function handleCoverFile(e:React.ChangeEvent<HTMLInputElement>){
     const file=e.target.files?.[0];
     if(!file)return;
-    if(file.size>5*1024*1024){setError('Cover image must be under 5 MB.');return;}
     setError('');
-    setCustomCoverFile(file);
-    const url=URL.createObjectURL(file);
+    const compressed = await compressImage(file);
+    setCustomCoverFile(compressed);
+    const url=URL.createObjectURL(compressed);
     setCustomCoverPreview(url);
     setCover(url);
   }
@@ -31,8 +73,8 @@ function BookEditor({book,onClose,onDone}:{book:Book|null;onClose:()=>void;onDon
   function handlePdfFiles(e:React.ChangeEvent<HTMLInputElement>){
     if(!e.target.files?.length)return;
     const filesArray=Array.from(e.target.files);
-    const oversized=filesArray.find(f=>f.size>20*1024*1024);
-    if(oversized){setError(`PDF "${oversized.name}" exceeds 20 MB limit.`);return;}
+    const oversized=filesArray.find(f=>f.size>4*1024*1024);
+    if(oversized){setError(`PDF "${oversized.name}" (${(oversized.size/(1024*1024)).toFixed(1)} MB) exceeds 4 MB limit. Please compress the PDF before uploading.`);return;}
     setError('');
     const prepared=filesArray.map(f=>({
       file:f,
@@ -70,8 +112,15 @@ function BookEditor({book,onClose,onDone}:{book:Book|null;onClose:()=>void;onDon
     }
     try{
       const r=await fetch('/api/portal/admin/book',{method:'POST',body:form});
-      const d=await r.json();
-      if(!r.ok)throw new Error(d.error);
+      const resText=await r.text();
+      let d:any={};
+      try{d=JSON.parse(resText);}catch{d={error:resText};}
+      if(!r.ok){
+        if(r.status===413||resText.includes('Request Entity Too Large')){
+          throw new Error('Total upload size exceeds 4.5 MB server limit. Please compress your PDF files.');
+        }
+        throw new Error(d.error||resText||'Failed to save book.');
+      }
       if(typeof window!=='undefined'){
         try{
           const isPub = form.get('published') === 'true';
