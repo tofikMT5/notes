@@ -29,11 +29,18 @@ async function run() {
     WHERE id = 'physics-essentials'
   `);
 
-  // Update all other 7 books to published = false (DRAFT)
+  // Update mathematics-mastery to published = true as requested by user
+  await pglite.query(`
+    UPDATE chapterly_books
+    SET published = true
+    WHERE id = 'mathematics-mastery'
+  `);
+
+  // Update remaining 6 books to published = false (DRAFT)
   await pglite.query(`
     UPDATE chapterly_books
     SET published = false
-    WHERE id != 'physics-essentials'
+    WHERE id NOT IN ('physics-essentials', 'mathematics-mastery')
   `);
 
   // Verify

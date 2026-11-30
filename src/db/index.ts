@@ -141,11 +141,19 @@ if (databaseUrl && (databaseUrl.startsWith('postgres://') || databaseUrl.startsW
     globalForDb.__arenaNextJsPostgresqlPool ??
     new Pool({
       connectionString: databaseUrl,
+      ssl: databaseUrl.includes('localhost') ? false : { rejectUnauthorized: false },
     });
   if (process.env.NODE_ENV !== "production") {
     globalForDb.__arenaNextJsPostgresqlPool = poolInstance;
   }
   dbInstance = drizzlePg(poolInstance);
+
+  if (!globalForDb.__schemaInitialized) {
+    globalForDb.__schemaInitialized = true;
+    poolInstance.query(SCHEMA_SQL).catch((err: any) => {
+      console.error('PostgreSQL schema auto-init error:', err?.message || err);
+    });
+  }
 } else {
   let pglite = globalForDb.__chapterlyPglite;
   if (!pglite) {

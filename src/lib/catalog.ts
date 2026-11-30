@@ -42,7 +42,10 @@ export function ensureCatalog() {
           );
         `);
       } catch {}
-      await db.insert(books).values(seedBooks).onConflictDoNothing();
+      const existing = await db.select({ id: books.id }).from(books).limit(1);
+      if (existing.length === 0) {
+        await db.insert(books).values(seedBooks).onConflictDoNothing();
+      }
     })().catch((e: unknown) => { seeded = null; throw e; });
   }
   return seeded;

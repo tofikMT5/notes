@@ -17,12 +17,22 @@ function getDraftOverrides(): Record<string, boolean> {
   }
 }
 
+function getDeletedIds(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    return JSON.parse(localStorage.getItem('chapterly_deleted_ids') || '[]');
+  } catch {
+    return [];
+  }
+}
+
 export default function Storefront({books: initialBooks}:{books:Book[]}){
   const [booksList, setBooksList] = useState<Book[]>(() => {
     const list = (initialBooks || []).filter(b => b.published !== false);
     if (typeof window !== 'undefined') {
       const overrides = getDraftOverrides();
-      return list.filter(b => overrides[b.id] !== false);
+      const deleted = getDeletedIds();
+      return list.filter(b => !deleted.includes(b.id) && overrides[b.id] !== false);
     }
     return list;
   });
@@ -37,7 +47,9 @@ export default function Storefront({books: initialBooks}:{books:Book[]}){
           const data = await res.json();
           if (active && Array.isArray(data.books)) {
             const overrides = getDraftOverrides();
+            const deleted = getDeletedIds();
             setBooksList(data.books.filter((b: Book) => {
+              if (deleted.includes(b.id)) return false;
               if (overrides[b.id] === false) return false;
               if (overrides[b.id] === true) return true;
               return b.published !== false;
@@ -52,7 +64,9 @@ export default function Storefront({books: initialBooks}:{books:Book[]}){
     try {
       channel = new BroadcastChannel('chapterly_catalog');
       channel.onmessage = (e) => {
-        if (e.data?.path === 'publish' && e.data?.body?.id) {
+        if (e.data?.path === 'delete' && e.data?.body?.id) {
+          setBooksList(prev => prev.filter(b => b.id !== e.data.body.id));
+        } else if (e.data?.path === 'publish' && e.data?.body?.id) {
           const { id, published } = e.data.body;
           if (published === false) {
             setBooksList(prev => prev.filter(b => b.id !== id));
@@ -66,7 +80,7 @@ export default function Storefront({books: initialBooks}:{books:Book[]}){
     } catch {}
 
     const handleStorage = (e: StorageEvent) => {
-      if (e.key === 'chapterly_catalog_sync' || e.key === 'chapterly_draft_overrides') refreshCatalog();
+      if (e.key === 'chapterly_catalog_sync' || e.key === 'chapterly_draft_overrides' || e.key === 'chapterly_deleted_ids') refreshCatalog();
     };
     const handleFocus = () => refreshCatalog();
     const handleVisibility = () => {
