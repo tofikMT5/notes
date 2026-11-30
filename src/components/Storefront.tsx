@@ -26,16 +26,35 @@ export default function Storefront({books: initialBooks}:{books:Book[]}){
       } catch {}
     }
     refreshCatalog();
+
+    let channel: BroadcastChannel | null = null;
+    try {
+      channel = new BroadcastChannel('chapterly_catalog');
+      channel.onmessage = (e) => {
+        if (e.data?.path === 'publish' && e.data?.body?.id && e.data?.body?.published === false) {
+          setBooksList(prev => prev.filter(b => b.id !== e.data.body.id));
+        } else {
+          refreshCatalog();
+        }
+      };
+    } catch {}
+
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === 'chapterly_catalog_sync') refreshCatalog();
+    };
     const handleFocus = () => refreshCatalog();
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') refreshCatalog();
     };
     window.addEventListener('focus', handleFocus);
     window.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('storage', handleStorage);
     return () => {
       active = false;
+      channel?.close();
       window.removeEventListener('focus', handleFocus);
       window.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('storage', handleStorage);
     };
   }, []);
 

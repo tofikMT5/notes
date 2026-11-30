@@ -105,11 +105,18 @@ async function saveBook(req:Request){
   requireValue(title.length>=3&&subject&&board&&description&&chapters.length,'Add a title, subject, board, description and at least one chapter.');requireValue(Number.isInteger(grade)&&grade>=1&&grade<=12,'Choose a class from 1 to 12.');requireValue(Number.isInteger(price)&&price>=1&&price<=50000,'Enter a price from ₹1 to ₹50,000.');
   
   const uploadedFiles = f.getAll('pdf').filter((x): x is File => x instanceof File && x.size > 0);
+  const newTitlesRaw = f.get('newFileTitles');
+  let newFileTitles: string[] = [];
+  if (typeof newTitlesRaw === 'string') {
+    try { newFileTitles = JSON.parse(newTitlesRaw); } catch {}
+  }
   const parsedDocs: { id: string; title: string; full: string; preview: string; pages: number }[] = [];
-  for (const file of uploadedFiles) {
+  for (let idx = 0; idx < uploadedFiles.length; idx++) {
+    const file = uploadedFiles[idx];
     try {
       const doc = await splitUploadedPdf(file);
-      const cleanName = file.name.replace(/\.[^/.]+$/, '').trim() || title;
+      const customTitle = (newFileTitles[idx] || '').trim();
+      const cleanName = customTitle || file.name.replace(/\.[^/.]+$/, '').trim() || title;
       parsedDocs.push({
         id: 'file-' + randomUUID(),
         title: cleanName,
@@ -165,6 +172,16 @@ async function saveBook(req:Request){
       const toDelete = allExistingFiles.filter((f: any) => !keepFileIds.includes(f.id));
       for (const del of toDelete) {
         await tx.delete(bookFiles).where(and(eq(bookFiles.bookId, bookId), eq(bookFiles.id, del.id)));
+      }
+      const fileTitlesRaw = f.get('fileTitles');
+      let fileTitlesMap: Record<string, string> = {};
+      if (typeof fileTitlesRaw === 'string') {
+        try { fileTitlesMap = JSON.parse(fileTitlesRaw); } catch {}
+      }
+      for (const [fId, newTitle] of Object.entries(fileTitlesMap)) {
+        if (typeof newTitle === 'string' && newTitle.trim().length > 0) {
+          await tx.update(bookFiles).set({ title: newTitle.trim() }).where(and(eq(bookFiles.bookId, bookId), eq(bookFiles.id, fId)));
+        }
       }
     }
     let pos = existingFilesKept.length;

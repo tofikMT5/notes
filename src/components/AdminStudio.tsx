@@ -13,7 +13,7 @@ function BookEditor({book,onClose,onDone}:{book:Book|null;onClose:()=>void;onDon
   const [customCoverPreview,setCustomCoverPreview]=useState<string|null>(book?.cover&&!covers.some(c=>`/art/${c}.webp`===book.cover)?book.cover:null);
   const [customCoverFile,setCustomCoverFile]=useState<File|null>(null);
   const [existingFiles,setExistingFiles]=useState<BookFile[]>(book?.files||[]);
-  const [newFiles,setNewFiles]=useState<File[]>([]);
+  const [newFiles,setNewFiles]=useState<{file:File;title:string}[]>([]);
   const coverInputRef=useRef<HTMLInputElement>(null);
   const pdfInputRef=useRef<HTMLInputElement>(null);
 
@@ -34,10 +34,20 @@ function BookEditor({book,onClose,onDone}:{book:Book|null;onClose:()=>void;onDon
     const oversized=filesArray.find(f=>f.size>20*1024*1024);
     if(oversized){setError(`PDF "${oversized.name}" exceeds 20 MB limit.`);return;}
     setError('');
-    setNewFiles(prev=>[...prev,...filesArray]);
+    const prepared=filesArray.map(f=>({
+      file:f,
+      title:f.name.replace(/\.[^/.]+$/,'').trim()
+    }));
+    setNewFiles(prev=>[...prev,...prepared]);
     if(e.target)e.target.value='';
   }
 
+  function updateExistingTitle(id:string,title:string){
+    setExistingFiles(prev=>prev.map(f=>f.id===id?{...f,title}:f));
+  }
+  function updateNewTitle(index:number,title:string){
+    setNewFiles(prev=>prev.map((item,i)=>i===index?{...item,title}:item));
+  }
   function removeNewFile(index:number){setNewFiles(prev=>prev.filter((_,i)=>i!==index));}
   function removeExistingFile(id:string){setExistingFiles(prev=>prev.filter(f=>f.id!==id));}
 
@@ -52,21 +62,31 @@ function BookEditor({book,onClose,onDone}:{book:Book|null;onClose:()=>void;onDon
     if(customCoverFile)form.set('coverFile',customCoverFile);
     if(book)form.set('id',book.id);
     form.set('keepFileIds',existingFiles.map(f=>f.id).join(','));
+    form.set('fileTitles',JSON.stringify(Object.fromEntries(existingFiles.map(f=>[f.id,f.title.trim()]))));
+    form.set('newFileTitles',JSON.stringify(newFiles.map(f=>f.title.trim())));
     form.delete('pdf');
-    for(const file of newFiles){
-      form.append('pdf',file);
+    for(const item of newFiles){
+      form.append('pdf',item.file);
     }
     try{
       const r=await fetch('/api/portal/admin/book',{method:'POST',body:form});
       const d=await r.json();
       if(!r.ok)throw new Error(d.error);
+      if(typeof window!=='undefined'){
+        try{
+          const ch=new BroadcastChannel('chapterly_catalog');
+          ch.postMessage({type:'CATALOG_UPDATED'});
+          ch.close();
+        }catch{}
+        localStorage.setItem('chapterly_catalog_sync',String(Date.now()));
+      }
       onDone();
     }catch(e){setError((e as Error).message);}finally{setBusy(false);}
   }
   return <Modal wide label={book?'Edit book':'Add a book'} onClose={()=>{if(!busy)onClose();}}><div className="modal-padding"><span className="eyebrow">CATALOGUE MANAGEMENT</span><h2>{book?'Edit book':'Add a new book'}</h2><p className="muted">Manage the details students see on your bookshelf.</p><form className="stack-form" onSubmit={save}><label>Book title<input name="title" required minLength={3} maxLength={100} defaultValue={book?.title} placeholder="e.g. Physics Essentials"/></label><div className="form-grid"><label>Subject<input name="subject" required maxLength={40} defaultValue={book?.subject||'Physics'}/></label><label>Class<select name="grade" defaultValue={book?.grade||12}>{Array.from({length:12},(_,i)=><option key={i} value={i+1}>Class {i+1}</option>)}</select></label><label>Board<input name="board" required maxLength={24} defaultValue={book?.board||'CBSE'}/></label><label>Price (₹)<input name="price" type="number" min={1} max={50000} step={1} required defaultValue={book?.price||350}/></label></div><label>Description<textarea name="description" rows={2} required maxLength={800} defaultValue={book?.description} placeholder="What will students learn?"/></label><label>Syllabus <small>One chapter per line</small><textarea name="chapters" rows={4} required maxLength={3000} defaultValue={book?.chapters.join('\n')} placeholder={'Chapter one\nChapter two'}/></label><div><div className="field-title">Cover style</div><div className="cover-choices">{covers.map(c=><button type="button" aria-label={'Use '+c+' cover'} aria-pressed={cover===`/art/${c}.webp`} className={cover===`/art/${c}.webp`?'active':''} onClick={()=>setCover(`/art/${c}.webp`)} key={c}><img src={`/art/${c}.webp`} alt={c+' cover'}/></button>)}{customCoverPreview&&<button type="button" aria-label="Use custom uploaded cover" aria-pressed={cover===customCoverPreview} className={cover===customCoverPreview?'active':''} onClick={()=>setCover(customCoverPreview)} title="Custom uploaded cover"><img src={customCoverPreview} alt="Custom cover"/></button>}<button type="button" className="custom-cover-btn" onClick={()=>coverInputRef.current?.click()} title="Upload custom cover photo (3:2 ratio recommended, e.g. 720×480 px)" aria-label="Upload custom cover photo"><span className="upload-cover-placeholder"><Plus size={16}/><small>{customCoverPreview?'Change':'Add custom'}</small></span></button><input type="file" ref={coverInputRef} accept="image/png,image/jpeg,image/webp,image/jpg" onChange={handleCoverFile} style={{display:'none'}}/></div><p className="fine-print" style={{marginTop:'7px',color:'#7c7287'}}>📐 <strong>Recommended ratio: 3:2</strong> (Standard card view: <strong>720 × 480 px</strong>, min 600 × 400 px). Supports JPG, PNG, or WebP.</p></div><label>Book badge<select name="badge" defaultValue={book?.badge||''}><option value="">None</option><option>Bestseller</option><option>New release</option><option>Revision pick</option></select></label>
   <div className="upload-section"><div className="field-title" style={{display:'flex',alignItems:'center',justifyContent:'space-between'}}><span>PDF Books & Chapters</span><button type="button" className="text-button" onClick={()=>pdfInputRef.current?.click()}><Plus size={13}/>Add PDF(s)</button></div>
-  {existingFiles.length>0&&<div className="attached-files-list">{existingFiles.map(f=><div key={f.id} className="attached-file-pill"><FileText size={14} className="file-icon"/><span className="file-name" title={f.title}>{f.title} ({f.pages} pages)</span><button type="button" className="remove-file-btn" onClick={()=>removeExistingFile(f.id)} title="Remove file"><X size={13}/></button></div>)}</div>}
-  {newFiles.length>0&&<div className="attached-files-list" style={{marginTop:existingFiles.length?'6px':'0'}}>{newFiles.map((f,i)=><div key={i} className="attached-file-pill"><FileText size={14} className="file-icon"/><span className="file-name" title={f.name}>{f.name} ({(f.size/(1024*1024)).toFixed(1)} MB)</span><button type="button" className="remove-file-btn" onClick={()=>removeNewFile(i)} title="Remove file"><X size={13}/></button></div>)}</div>}
+  {existingFiles.length>0&&<div className="attached-files-list">{existingFiles.map(f=><div key={f.id} className="attached-file-pill"><FileText size={14} className="file-icon"/><input type="text" className="file-title-edit-input" value={f.title} onChange={e=>updateExistingTitle(f.id,e.target.value)} placeholder="PDF title / chapter name" title="Click to rename PDF"/><span className="file-meta">({f.pages} pages)</span><button type="button" className="remove-file-btn" onClick={()=>removeExistingFile(f.id)} title="Remove file"><X size={13}/></button></div>)}</div>}
+  {newFiles.length>0&&<div className="attached-files-list" style={{marginTop:existingFiles.length?'6px':'0'}}>{newFiles.map((item,i)=><div key={i} className="attached-file-pill"><FileText size={14} className="file-icon"/><input type="text" className="file-title-edit-input" value={item.title} onChange={e=>updateNewTitle(i,e.target.value)} placeholder="PDF title / chapter name" title="Click to rename PDF"/><span className="file-meta">({(item.file.size/(1024*1024)).toFixed(1)} MB)</span><button type="button" className="remove-file-btn" onClick={()=>removeNewFile(i)} title="Remove file"><X size={13}/></button></div>)}</div>}
   {existingFiles.length===0&&newFiles.length===0&&<div className="upload-field" onClick={()=>pdfInputRef.current?.click()} style={{cursor:'pointer'}}><span><Upload size={15}/>{book?.hasFile?'Replace or add PDF files':'Upload PDF books (select 1 or multiple)'}</span><small>Select 1, 2, 3, 4 or more PDFs (Theory, Exercises, Notes). A separate 3-page preview is created automatically for each PDF.</small></div>}
   <input type="file" ref={pdfInputRef} accept="application/pdf,.pdf" multiple onChange={handlePdfFiles} style={{display:'none'}}/>
   <p className="fine-print" style={{marginTop:'5px',color:'#7c7287'}}>💡 <strong>Multiple PDFs supported:</strong> You can attach 1 to 10 PDF files per book. Students get all attached PDFs upon purchase and can preview each one.</p>
@@ -78,7 +98,28 @@ export default function AdminStudio(){
   const load=useCallback(async()=>{setError('');try{setData(await request<Workspace>('/api/portal/admin'));}catch(e){setError((e as Error).message);}},[]);
   useEffect(()=>{request<{authenticated:boolean;configured:boolean}>('/api/portal/admin-session').then(async r=>{setConfigured(r.configured);setAuth(r.authenticated);if(r.authenticated)await load();}).catch(e=>{setError(e.message);setAuth(false);});},[load]);
   async function login(e:FormEvent<HTMLFormElement>){e.preventDefault();const f=new FormData(e.currentTarget);setBusy(true);setError('');try{await request('/api/portal/admin/login',{password:f.get('password')});let session=await request<{authenticated:boolean}>('/api/portal/admin-session');if(!session.authenticated){await new Promise(r=>setTimeout(r,350));session=await request<{authenticated:boolean}>('/api/portal/admin-session');}if(!session.authenticated)throw new Error(SESSION_COOKIE_MESSAGE);setAuth(true);await load();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
-  async function action(path:string,body:unknown,success:string){setBusy(true);setError('');try{await request('/api/portal/admin/'+path,body);notify(success);await load();return true;}catch(e){setError((e as Error).message);return false;}finally{setBusy(false);}}
+  async function action(path:string,body:unknown,success:string){
+    setBusy(true);setError('');
+    try{
+      await request('/api/portal/admin/'+path,body);
+      notify(success);
+      if(typeof window!=='undefined'){
+        try{
+          const ch=new BroadcastChannel('chapterly_catalog');
+          ch.postMessage({type:'CATALOG_UPDATED',path,body});
+          ch.close();
+        }catch{}
+        localStorage.setItem('chapterly_catalog_sync',String(Date.now()));
+      }
+      await load();
+      return true;
+    }catch(e){
+      setError((e as Error).message);
+      return false;
+    }finally{
+      setBusy(false);
+    }
+  }
   if(auth===null)return <div className="loading-panel tall"><LoaderCircle className="spin" size={22}/>Opening the studio…</div>;
   if(!auth)return <section className="admin-login-wrap"><div className="admin-login"><div className="feature-icon"><LockKeyhole/></div><span className="eyebrow">CHAPTERLY STUDIO</span><h1>Admin workspace<span>.</span></h1><p className="muted">A private space to manage your books, orders and student support.</p>{!configured&&<div className="notice">Administrator access needs private setup. Follow the server-side setup instructions in README; there is no public default password.</div>}<form onSubmit={login} className="stack-form"><label>Administrator password<input type="password" name="password" required maxLength={256} autoComplete="current-password" placeholder="Enter your workspace password"/></label>{error&&<div role="alert" className="error-box"><span>{error}{error===SESSION_COOKIE_MESSAGE&&<><br/><a className="text-button" href="/admin" target="_blank" rel="noopener noreferrer">Open admin login in a new tab <ArrowRight size={12}/></a></>}</span></div>}<button className="btn primary full" disabled={busy}>{busy?'Signing in…':'Enter the studio'}<ArrowRight size={16}/></button></form><p className="secure-foot"><ShieldCheck size={13}/>Authorised administrators only</p></div></section>;
   const query=search.toLowerCase(),bookRows=data?.books.filter(b=>(b.title+' '+b.subject+' '+b.grade).toLowerCase().includes(query))||[],orderRows=data?.orders.filter(o=>(o.email+' '+o.phone+' '+o.title+' '+o.id).toLowerCase().includes(query))||[],ticketRows=data?.tickets.filter(t=>(t.email+' '+t.subject+' '+t.status).toLowerCase().includes(query))||[];
